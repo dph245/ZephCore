@@ -23,13 +23,13 @@ struct Chip {
 	bool busy = false;
 	int lose = 0;             // standby commands still to be lost
 	bool asleep_after_loss = false;
-	int standby_error = 0;
+	int standby_error = 0, wake_error = 0, read_error = 0;
 	uint8_t standby_mode = 0xFF;  // the last one asked for
 	std::vector<std::string> log;
 } chip;
 
 bool sx126x_hal_is_busy(const device *) { return chip.busy; }
-int sx126x_hal_wakeup(const device *) { chip.log.push_back("wake"); chip.busy = false; return 0; }
+int sx126x_hal_wakeup(const device *) { chip.log.push_back("wake"); chip.busy = false; return chip.wake_error; }
 int sx126x_set_standby(const device *, uint8_t mode)
 {
 	chip.standby_mode = mode;
@@ -43,6 +43,7 @@ int sx126x_hal_read_cmd(const device *, uint8_t opcode, uint8_t *data, size_t le
 {
 	CHECK(opcode == SX126X_CMD_GET_STATUS && len == 1);
 	chip.log.push_back("status");
+	if (chip.read_error) return chip.read_error;
 	data[0] = uint8_t(0x80 | (chip.mode << 4) | (2 << 1));  // reserved bit and command status set
 	return 0;
 }
@@ -78,7 +79,7 @@ TEST(sx126x_stop_dc_lost, "UNIT-SX126X-STOP-003", "A standby lost as the duty cy
 }
 TEST(sx126x_stop_bounded, "UNIT-SX126X-STOP-004", "The repeat is bounded and a bus error is returned") {
 	chip = Chip{}; chip.lose = 100;
-	(void)sx126x_stop(&dev, LORA_RADIO_OP_RX_DUTY_CYCLE);
+	CHECK(sx126x_stop(&dev, LORA_RADIO_OP_RX_DUTY_CYCLE) == -EIO);
 	CHECK(chip.lose == 98);
 	chip = Chip{}; chip.standby_error = -ETIMEDOUT;
 	CHECK(sx126x_stop(&dev, LORA_RADIO_OP_RX_DUTY_CYCLE) == -ETIMEDOUT && chip.log == Log({"standby"}));
@@ -97,4 +98,14 @@ TEST(sx126x_stop_handover, "UNIT-SX126X-STOP-006", "A CAD or a transmit taking o
 		CHECK(sx126x_stop(&dev, LORA_RADIO_OP_RX) == 0);
 		CHECK(chip.standby_mode == (next == LORA_RADIO_OP_RX ? SX126X_STANDBY_RC : SX126X_STANDBY_XOSC));
 	}
+}
+TEST(sx126x_stop_wake_error, "UNIT-SX126X-STOP-007", "A failed wake ends the stop before standby") {
+	chip = Chip{}; chip.busy = true; chip.wake_error = -ETIMEDOUT;
+	CHECK(sx126x_stop(&dev, LORA_RADIO_OP_RX_DUTY_CYCLE) == -ETIMEDOUT);
+	CHECK(chip.log == Log({"wake"}));
+}
+TEST(sx126x_stop_read_error, "UNIT-SX126X-STOP-008", "A status bus error is not a lost standby command") {
+	chip = Chip{}; chip.read_error = -ETIMEDOUT;
+	CHECK(sx126x_stop(&dev, LORA_RADIO_OP_RX_DUTY_CYCLE) == -ETIMEDOUT);
+	CHECK(chip.log == Log({"standby", "status"}));
 }

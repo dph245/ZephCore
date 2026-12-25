@@ -395,6 +395,8 @@ mesh::Radio (abstract interface)
 ```
 
 Compile-time selection via the `CONFIG_ZEPHCORE_RADIO_NATIVE` / `_LR1110` / `_LR2021` / `_SX127X` Kconfig options, resolved in `RadioIncludes.h`. The native SX126x path is the default and covers SX1261/62/68, LLCC68, and the STM32WL integrated sub-GHz radio.
+When stopping RX duty cycling, the SX126x driver requires confirmed STDBY_RC within two attempts.
+It propagates wake, standby and status read errors immediately and returns `-EIO` if neither attempt confirms the mode.
 
 The three native radios run on upstream's shared operation handling, `drivers/lora/native/common/lora_radio.c` (ADR 0016): one
 mutex and one operation in flight (`LORA_RADIO_OP_*`), interrupt work dispatched by the operation, a device runtime
